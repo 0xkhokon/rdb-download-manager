@@ -1004,13 +1004,33 @@
                   s.cts * 1000000 / a.track.timescale,
                   s.duration * 1000000 / a.track.timescale);
               }
+              // Release this sample's hold on the downloaded stream
+              // as soon as the muxer has it: on a phone the input and
+              // the output are both tens of megabytes, and pinning
+              // every input byte until the very end is what used to
+              // run the browser out of memory at the final step.
+              s.data = null;
+              it.s = null;
             });
             muxer.finalize();
             // The media data now lives in the muxed pieces; drop the
             // demuxed samples before assembling so the input streams
             // can be freed while the output buffer is built.
             v.samples = []; a.samples = []; items = [];
+            try { v.file.releaseUsedSamples(v.track.id, 1000000000); } catch (e) {}
+            try { a.file.releaseUsedSamples(a.track.id, 1000000000); } catch (e) {}
             v.file = null; a.file = null;
+            // The muxed output is complete, so the downloaded chunk
+            // lists can be emptied BEFORE the final file is assembled:
+            // the output buffer then does not have to compete with a
+            // second full copy of the video in the phone's memory.
+            // This runs only after finalize() succeeded; if anything
+            // earlier failed, the chunks are untouched and a retry
+            // re-runs just the merge. If the assembly itself still
+            // fails, the caller sees the emptied lists and knows the
+            // parts have to be downloaded once more.
+            vChunks.length = 0;
+            aChunks.length = 0;
             var total = 0;
             parts.forEach(function (p) { total = Math.max(total, p.position + p.data.byteLength); });
             var out = new Uint8Array(total);
@@ -1293,43 +1313,80 @@
           function alive() {
             return t.dlSeq === seq && t.status === "downloading" && tasks.indexOf(t) !== -1;
           }
+          function mergeStep() {
+            if (!alive()) return;
+            t.phaseText = "ভিডিও আর অডিও জোড়া হচ্ছে";
+            t.muxing = true;
+            renderRow(t);
+            // Promise.resolve().then(...) so that even a synchronous
+            // throw while starting the merge lands in the error
+            // handler below instead of leaving the card stuck on the
+            // old error with nothing visibly happening.
+            Promise.resolve().then(function () {
+              return remuxParts(d.v.chunks, d.a.chunks);
+            }).then(function (blob) {
+              t.muxing = false;
+              if (tasks.indexOf(t) === -1) return;
+              t.phaseText = "";
+              t.chunks = [blob];
+              t.mime = "video/mp4";
+              t.ytDl = null;
+              finishTask(t);
+            }, function (err) {
+              t.muxing = false;
+              if (tasks.indexOf(t) === -1) return;
+              t.phaseText = "";
+              // Force the merge libraries to load fresh on the next
+              // attempt, in case a half-loaded library caused this.
+              muxLibsPromise = null;
+              var why = "";
+              if (err) {
+                var w = String(err.message || err.name || err);
+                if (w === "no tracks") why = " (ভিডিও/অডিওর ট্র্যাক পড়া যায়নি)";
+                else if (w) why = " (কারণ: " + w.substring(0, 90) + ")";
+              }
+              if (d.v.chunks.length === 0 && d.a.chunks.length === 0) {
+                // remuxParts empties the chunk lists once the muxed
+                // output is complete, to keep phone memory free while
+                // the final file is assembled. A failure after that
+                // point means the parts are gone: reset them so that
+                // "আবার চেষ্টা" downloads them once more and then
+                // merges, instead of retrying a merge with no data
+                // and failing the same way forever.
+                d.v.loaded = 0; d.v.done = false;
+                d.a.loaded = 0; d.a.done = false;
+                syncYtProgress(t);
+                failTask(t, "জোড়া দেওয়ার শেষ ধাপে ফোনের মেমোরি শেষ হয়ে গেছে" + why + "। " + '"আবার চেষ্টা"' + " চাপলে অংশগুলো আবার নেমে তারপর জোড়া দেওয়া হবে। 360p কোয়ালিটি নিলে ফোনের উপর চাপ অনেক কমবে।");
+              } else {
+                failTask(t, "ভিডিও আর অডিও এক ফাইলে জোড়া দেওয়া যায়নি" + why + "। ডাউনলোড করা অংশগুলো রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপলে শুধু জোড়া দেওয়ার ধাপটাই আবার হবে। তাতেও না হলে 360p কোয়ালিটি দিয়ে চেষ্টা করুন।");
+              }
+            });
+          }
           function step() {
             if (!alive()) return;
-            if (!d.v.done) {
-              t.phaseText = "ভিডিও নামছে";
-              renderRow(t);
-              ytFetchPart(t, d.v, "v", alive).then(function () {
-                if (!alive()) return;
-                d.v.done = true;
-                step();
-              }, function (err) { ytDlError(t, err); });
-            } else if (!d.a.done) {
-              t.phaseText = "অডিও নামছে";
-              renderRow(t);
-              ytFetchPart(t, d.a, "a", alive).then(function () {
-                if (!alive()) return;
-                d.a.done = true;
-                step();
-              }, function (err) { ytDlError(t, err); });
-            } else {
-              t.phaseText = "ভিডিও আর অডিও জোড়া হচ্ছে";
-              t.muxing = true;
-              renderRow(t);
-              remuxParts(d.v.chunks, d.a.chunks).then(function (blob) {
-                t.muxing = false;
-                if (tasks.indexOf(t) === -1) return;
-                t.phaseText = "";
-                t.chunks = [blob];
-                t.mime = "video/mp4";
-                t.ytDl = null;
-                finishTask(t);
-              }, function () {
-                t.muxing = false;
-                if (tasks.indexOf(t) === -1) return;
-                t.phaseText = "";
-                failTask(t, "ভিডিও আর অডিও এক ফাইলে জোড়া দেওয়া যায়নি। ডাউনলোড করা অংশগুলো রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপলে শুধু জোড়া দেওয়ার ধাপটাই আবার হবে। তাতেও না হলে 360p কোয়ালিটি দিয়ে চেষ্টা করুন।");
-              });
-            }
+            var pending = [];
+            if (!d.v.done) pending.push("v");
+            if (!d.a.done) pending.push("a");
+            if (!pending.length) { mergeStep(); return; }
+            // Video and audio download at the same time. They used to
+            // run one after another, so the (often far slower) audio
+            // stream only started once the whole video had arrived,
+            // adding its full download time on top of the video's.
+            t.phaseText = pending.length === 2 ? "ভিডিও আর অডিও একসাথে নামছে"
+              : (pending[0] === "v" ? "ভিডিও নামছে" : "অডিও নামছে");
+            renderRow(t);
+            var jobs = pending.map(function (w) {
+              return ytFetchPart(t, d[w], w, alive).then(function () { d[w].done = true; });
+            });
+            Promise.all(jobs).then(function () {
+              if (alive()) step();
+            }, function (err) {
+              // One part failed for good: stop the other part's
+              // connection too (its downloaded bytes stay in place),
+              // then report through the common error path.
+              if (t.controller) { try { t.controller.abort(); } catch (e) {} }
+              ytDlError(t, err);
+            });
           }
           step();
         }

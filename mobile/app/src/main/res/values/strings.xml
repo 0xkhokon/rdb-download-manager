@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Download Manager</string>
+    <string name="downloads">Downloads</string>
+    <string name="history">History / হিস্ট্রি</string>
+    <string name="browser">Browser</string>
+    <string name="settings">Settings</string>
+    <string name="add_download">Add Download</string>
+    <string name="paste_link_hint">Paste a link here / লিংক দিন</string>
+    <string name="paste">Paste</string>
+    <string name="download_button">Download / ডাউনলোড</string>
+    <string name="search_history">Search history / খুঁজুন</string>
+    <string name="clear_history">Clear History</string>
+    <string name="clear_all">Clear All History</string>
+    <string name="address_hint">Type an address or search</string>
+    <string name="go">Go</string>
+    <string name="detect_video">Detect Video</string>
+    <string name="pause">Pause / থামান</string>
+    <string name="resume">Resume / চালান</string>
+    <string name="open">Open</string>
+    <string name="share">Share</string>
+    <string name="delete">Delete / মুছুন</string>
+    <string name="open_app">Open App</string>
+    <string name="max_concurrent">Max simultaneous downloads: 3</string>
+</resources>

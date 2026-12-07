@@ -1,0 +1,37 @@
+/* Download Manager Helper - floating button + toast (content script) */
+.dm-helper-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 99999;
+  background: #16a34a;
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: Arial, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  opacity: 0.95;
+}
+.dm-helper-btn:hover { background: #15803d; opacity: 1; }
+.dm-helper-btn:disabled { opacity: 0.6; cursor: wait; }
+.dm-helper-btn.dm-youtube { top: 12px; right: 12px; }
+
+#dm-helper-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100000;
+  background: #111827;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: Arial, sans-serif;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+#dm-helper-toast.dm-error { background: #b91c1c; }

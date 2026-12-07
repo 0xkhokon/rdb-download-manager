@@ -1,0 +1,6 @@
+# Plain file downloads use only the Python standard library.
+# yt-dlp is needed for YouTube / Facebook video downloads.
+yt-dlp>=2024.1.1
+# PyInstaller is only needed to build the .exe on Windows (see build.bat).
+# It is NOT needed to run the app with Python.
+pyinstaller>=6.0; sys_platform == 'win32'

@@ -201,6 +201,10 @@
         transition: width 0.25s ease;
       }
       .task.st-error .bar > i { background: var(--danger); }
+      .task-thumb { width: 92px; height: 54px; object-fit: cover; border-radius: 6px; flex: none; background: var(--surface-2); }
+      .task.st-resolving .bar > i { width: 35%; animation: bar-slide 1.1s ease-in-out infinite alternate; }
+      @keyframes bar-slide { from { margin-left: 0; } to { margin-left: 65%; } }
+      @media (max-width: 480px) { .task-thumb { width: 72px; height: 44px; } }
       .task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
       .task-actions .btn svg { width: 16px; height: 16px; }
       .task-error-msg { color: var(--danger); font-size: 14.5px; margin-top: 8px; }
@@ -276,6 +280,7 @@
         .hero .web-link, .hero .web-link-arrow { transition: none; }
         .hero .web-link:hover { transform: none; }
         .hero .web-link:hover .web-link-arrow { transform: none; }
+        .task.st-resolving .bar > i { animation: none; }
       }
       @media (max-width: 560px) {
         .hero .web-link { white-space: normal; }
@@ -309,14 +314,14 @@
       <section id="tool" aria-labelledby="tool-h">
         <div class="sec-head">
           <h2 id="tool-h">ওয়েবসাইট থেকেই ডাউনলোড করুন</h2>
-          <p>কিছু install করতে হবে না। ফাইলের লিংক পেস্ট করলেই ডাউনলোড শুরু হবে, স্পিড আর প্রোগ্রেস লাইভ দেখা যাবে। একসাথে অনেকগুলো ফাইলও দেওয়া যায়, এক লাইনে একটা করে লিংক লিখুন।</p>
+          <p>কিছু install করতে হবে না। ফাইলের লিংক পেস্ট করলেই ডাউনলোড শুরু হবে, স্পিড আর প্রোগ্রেস লাইভ দেখা যাবে। YouTube ভিডিওর লিংক দিলেও চলবে, কার্ড থেকে কোয়ালিটি বেছে নিয়ে MP4 ভিডিও বা MP3 অডিও নামানো যাবে। একসাথে অনেকগুলো ফাইলও দেওয়া যায়, এক লাইনে একটা করে লিংক লিখুন।</p>
         </div>
 
         <div class="tool" id="tool-card">
           <div class="tool-body">
             <label class="field-label" for="url-input">ফাইলের লিংক (URL)</label>
             <textarea class="url-box" id="url-input" rows="3" spellcheck="false"
-              placeholder="https://example.com/video.mp4&#10;https://example.com/song.mp3"></textarea>
+              placeholder="https://www.youtube.com/watch?v=...&#10;https://example.com/video.mp4&#10;https://example.com/song.mp3"></textarea>
             <div class="tool-actions">
               <button class="btn btn-accent" id="btn-add" type="button">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 21h16"/></svg>
@@ -325,7 +330,7 @@
               <button class="btn btn-ghost" id="btn-paste" type="button">ক্লিপবোর্ড থেকে পেস্ট</button>
               <button class="btn btn-ghost" id="btn-demo" type="button">টেস্ট ফাইল দিয়ে দেখুন</button>
             </div>
-            <p class="tool-hint">টিপস: লিংক লিখে কিবোর্ডে Ctrl + Enter চাপলেও ডাউনলোড শুরু হবে। ফাইলের লিংক এই বাক্সে ড্র্যাগ করে ছেড়ে দিলেও চলবে। কিছু ওয়েবসাইট ব্রাউজার দিয়ে সরাসরি ডাউনলোড আটকে দেয়, তখন ফাইলের কার্ডে "সরাসরি লিংক" বাটন আসবে, সেটা দিয়ে নামিয়ে নেওয়া যাবে।</p>
+            <p class="tool-hint">টিপস: YouTube এর যেকোনো লিংক (youtube.com, youtu.be, Shorts) পেস্ট করলেই কার্ডে থাম্বনেইলসহ কোয়ালিটি বেছে নেওয়ার বাটন আসবে। লিংক লিখে কিবোর্ডে Ctrl + Enter চাপলেও ডাউনলোড শুরু হবে। ফাইলের লিংক এই বাক্সে ড্র্যাগ করে ছেড়ে দিলেও চলবে।</p>
           </div>
 
           <div class="stats-bar" role="status" aria-label="ডাউনলোডের সারসংক্ষেপ">
@@ -408,7 +413,7 @@
           </div>
           <a class="btn btn-accent" href="data:application/octet-stream;base64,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" download>প্যাকেজটি নিন</a>
         </div>
-        <p class="note">মনে রাখবেন: কিছু ওয়েবসাইট, বিশেষ করে YouTube, সরাসরি ফাইল ডাউনলোড আটকে দেয়। তখন সেই সাইটের নিজের নিয়ম মেনে চলুন। অন্যের কনটেন্ট ডাউনলোড করে ব্যবহারের ক্ষেত্রে কপিরাইটের নিয়ম মেনে চলা আপনার দায়িত্ব।</p>
+        <p class="note">মনে রাখবেন: YouTube ভিডিও নামানোর জন্য এই পেজটি একটি ফ্রি পাবলিক ডাউনলোড সার্ভিসের সাহায্য নেয়। সার্ভিসটি মাঝে মাঝে ব্যস্ত থাকলে লিংক তৈরি হতে একটু সময় লাগতে পারে, তখন "আবার চেষ্টা" চাপলেই হবে। অন্যের কনটেন্ট ডাউনলোড করে ব্যবহারের ক্ষেত্রে কপিরাইটের নিয়ম মেনে চলা আপনার দায়িত্ব।</p>
       </section>
 
       <!-- ============ Features ============ -->
@@ -433,8 +438,8 @@
           <p>মাত্র তিনটি ধাপ, ত্রিশ সেকেন্ডের কাজ।</p>
         </div>
         <div class="steps">
-          <div class="step"><span class="n">1</span><h3>লিংক কপি করুন</h3><p>যে ফাইলটা নামাতে চান, তার সরাসরি লিংকটা কপি করুন। ভিডিও বা গানের পেজের লিংক নয়, ফাইলের লিংক লাগবে।</p></div>
-          <div class="step"><span class="n">2</span><h3>এখানে পেস্ট করুন</h3><p>উপরের বাক্সে লিংক পেস্ট করে "ডাউনলোড শুরু করুন" চাপুন। চাইলে একসাথে অনেকগুলো লিংকও দিতে পারবেন।</p></div>
+          <div class="step"><span class="n">1</span><h3>লিংক কপি করুন</h3><p>যে ফাইলটা নামাতে চান, তার লিংকটা কপি করুন। YouTube ভিডিও হলে ভিডিও পেজের লিংকটাই চলবে, আলাদা ফাইল লিংক লাগবে না।</p></div>
+          <div class="step"><span class="n">2</span><h3>এখানে পেস্ট করুন</h3><p>উপরের বাক্সে লিংক পেস্ট করে "ডাউনলোড শুরু করুন" চাপুন। YouTube এর ক্ষেত্রে কার্ড থেকে পছন্দের কোয়ালিটি বা MP3 বেছে নিলেই ডাউনলোড শুরু হবে।</p></div>
           <div class="step"><span class="n">3</span><h3>সেভ হয়ে যাবে</h3><p>ডাউনলোড শেষ হলেই ফাইলটা আপনার ডিভাইসে সেভ হয়ে যাবে। মাঝে থামাতে চাইলে Pause, আবার চালাতে Resume।</p></div>
         </div>
       </section>
@@ -469,11 +474,40 @@
         };
         var STATUS_LABEL = {
           queued: "অপেক্ষায়",
+          resolving: "লিংক তৈরি হচ্ছে",
           downloading: "ডাউনলোড হচ্ছে",
           paused: "থেমে আছে",
           done: "সম্পন্ন",
           error: "ব্যর্থ"
         };
+
+        // YouTube page links are not direct files, so they are resolved to a
+        // real file URL through a free public cobalt download service first.
+        var COBALT_INSTANCES = [
+          "https://api.cobalt.tools",
+          "https://cobalt-api.kwiatekmiki.com",
+          "https://cobalt.q14si.org"
+        ];
+        function ytVideoId(url) {
+          try {
+            var u = new URL(url);
+            var host = u.hostname.replace(/^(www|m)\./, "");
+            var idRe = /^[\w-]{11}$/;
+            if (host === "youtu.be") {
+              var shortId = u.pathname.replace(/^\//, "").split("/")[0];
+              return idRe.test(shortId) ? shortId : null;
+            }
+            if (host === "youtube.com" || host === "music.youtube.com" || host === "youtube-nocookie.com") {
+              if (u.pathname === "/watch") {
+                var v = u.searchParams.get("v");
+                return v && idRe.test(v) ? v : null;
+              }
+              var m = /^\/(shorts|embed|live|v)\/([\w-]{11})/.exec(u.pathname);
+              if (m) return m[2];
+            }
+          } catch (e) {}
+          return null;
+        }
 
         function catOf(name) {
           var m = /\.([a-z0-9]+)(?:\?|#|$)/i.exec(name || "");
@@ -512,6 +546,7 @@
           tasks.forEach(function (t) {
             totalBytes += t.loaded;
             if (t.status === "downloading") { active++; speed += t.speed || 0; }
+            else if (t.status === "resolving") { active++; }
           });
           $("stat-count").textContent = String(tasks.length);
           $("stat-size").textContent = fmtBytes(totalBytes);
@@ -522,7 +557,7 @@
 
         function matchesFilter(t) {
           if (currentFilter === "all") return true;
-          if (currentFilter === "active") return t.status === "downloading" || t.status === "paused" || t.status === "queued";
+          if (currentFilter === "active") return t.status === "downloading" || t.status === "paused" || t.status === "queued" || t.status === "resolving";
           if (currentFilter === "done") return t.status === "done";
           if (currentFilter === "error") return t.status === "error";
           return true;
@@ -548,6 +583,7 @@
           li.innerHTML =
             '<div class="task-top">' +
               '<div class="task-ico" data-role="ico">' + iconSvg(t.cat) + "</div>" +
+              '<img class="task-thumb" data-role="thumb" alt="" hidden />' +
               '<div class="task-main">' +
                 '<span class="task-name" data-role="name"></span>' +
                 '<span class="task-url" data-role="url"></span>' +
@@ -590,9 +626,20 @@
           li.style.display = matchesFilter(t) ? "" : "none";
           li.querySelector('[data-role="name"]').textContent = t.name;
           li.querySelector('[data-role="ico"]').innerHTML = iconSvg(t.cat);
+          var thumbEl = li.querySelector('[data-role="thumb"]');
+          var icoEl = li.querySelector('[data-role="ico"]');
+          if (t.thumb) {
+            thumbEl.src = t.thumb;
+            thumbEl.hidden = false;
+            icoEl.style.display = "none";
+          } else {
+            thumbEl.hidden = true;
+            thumbEl.removeAttribute("src");
+            icoEl.style.display = "";
+          }
           li.querySelector('[data-role="cat"]').textContent = CATS[t.cat].label;
           var st = li.querySelector('[data-role="status"]');
-          st.textContent = STATUS_LABEL[t.status] || t.status;
+          st.textContent = (t.yt && t.status === "queued") ? "কোয়ালিটি বেছে নিন" : (STATUS_LABEL[t.status] || t.status);
           st.className = "badge st-" + t.status;
           var pct = t.total > 0 ? Math.min(100, Math.floor((t.loaded / t.total) * 100)) : (t.status === "done" ? 100 : 0);
           li.querySelector('[data-role="size"]').textContent =
@@ -612,7 +659,15 @@
 
           var actions = li.querySelector('[data-role="actions"]');
           actions.innerHTML = "";
-          if (t.status === "downloading") {
+          if (t.yt && t.status === "queued") {
+            actions.appendChild(makeBtn("MP4 · 720p", "btn-accent", SVG_PLAY, function () { resolveYT(t, { mode: "video", quality: "720" }); }));
+            actions.appendChild(makeBtn("MP4 · 1080p", "btn-ghost", SVG_PLAY, function () { resolveYT(t, { mode: "video", quality: "1080" }); }));
+            actions.appendChild(makeBtn("MP4 · 360p", "btn-ghost", SVG_PLAY, function () { resolveYT(t, { mode: "video", quality: "360" }); }));
+            actions.appendChild(makeBtn("MP3 অডিও", "btn-ghost", SVG_PLAY, function () { resolveYT(t, { mode: "audio", quality: "720" }); }));
+            actions.appendChild(makeBtn("সরান", "btn-ghost", SVG_X, function () { removeTask(t, false); }));
+          } else if (t.status === "resolving") {
+            actions.appendChild(makeBtn("বাতিল", "btn-ghost", SVG_X, function () { cancelResolve(t); }));
+          } else if (t.status === "downloading") {
             actions.appendChild(makeBtn("থামান", "btn-ghost", SVG_PAUSE, function () { pauseTask(t); }));
             actions.appendChild(makeBtn("বাতিল", "btn-ghost", SVG_X, function () { removeTask(t, true); }));
           } else if (t.status === "paused" || t.status === "queued") {
@@ -627,11 +682,14 @@
             actions.appendChild(save);
             actions.appendChild(makeBtn("সরান", "btn-ghost", SVG_X, function () { removeTask(t, false); }));
           } else if (t.status === "error") {
-            actions.appendChild(makeBtn("আবার চেষ্টা", "btn-accent", SVG_PLAY, function () { t.loaded = 0; t.chunks = []; startTask(t); }));
+            actions.appendChild(makeBtn("আবার চেষ্টা", "btn-accent", SVG_PLAY, function () {
+              t.loaded = 0; t.chunks = []; t.directUrl = null;
+              if (t.yt && t.ytChoice) { resolveYT(t, t.ytChoice); } else { startTask(t); }
+            }));
             var direct = document.createElement("a");
             direct.className = "btn btn-small btn-ghost";
             direct.innerHTML = SVG_SAVE + "<span>সরাসরি লিংক খুলুন</span>";
-            direct.href = t.url;
+            direct.href = t.directUrl || t.url;
             direct.target = "_blank";
             direct.rel = "noopener";
             actions.appendChild(direct);
@@ -674,6 +732,116 @@
           updateStats();
         }
 
+        function fetchYtTitle(t) {
+          var watch = "https://www.youtube.com/watch?v=" + t.yt;
+          fetch("https://noembed.com/embed?url=" + encodeURIComponent(watch))
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (j && j.title && tasks.indexOf(t) !== -1 && t.status === "queued") {
+                t.name = j.title;
+                renderRow(t);
+              }
+            })
+            .catch(function () {});
+        }
+
+        function cancelResolve(t) {
+          t.resolveSeq = (t.resolveSeq || 0) + 1;
+          if (t.status === "resolving") t.status = "queued";
+          renderRow(t);
+          updateStats();
+        }
+
+        function resolveYT(t, choice) {
+          t.ytChoice = choice;
+          t.status = "resolving";
+          t.errorMsg = "";
+          t.resolveSeq = (t.resolveSeq || 0) + 1;
+          var seq = t.resolveSeq;
+          renderRow(t);
+          updateStats();
+          var body = {
+            url: "https://www.youtube.com/watch?v=" + t.yt,
+            videoQuality: choice.quality || "720",
+            audioFormat: "mp3",
+            downloadMode: choice.mode === "audio" ? "audio" : "auto",
+            filenameStyle: "basic"
+          };
+          var lastErr = "";
+          function alive() {
+            return t.resolveSeq === seq && t.status === "resolving" && tasks.indexOf(t) !== -1;
+          }
+          function useResult(j) {
+            var direct = null, fname = "";
+            if (j && (j.status === "tunnel" || j.status === "redirect" || j.status === "local-processing") && j.url) {
+              direct = j.url;
+              fname = j.filename || "";
+            } else if (j && j.status === "picker" && j.picker && j.picker.length) {
+              var pick = null, i, it;
+              for (i = 0; i < j.picker.length; i++) {
+                it = j.picker[i];
+                if (choice.mode === "audio" && it.type === "audio") { pick = it; break; }
+                if (choice.mode !== "audio" && it.type === "video" && String(it.quality) === String(choice.quality)) { pick = it; break; }
+              }
+              if (!pick) {
+                for (i = 0; i < j.picker.length; i++) {
+                  it = j.picker[i];
+                  if (choice.mode === "audio" ? it.type === "audio" : it.type === "video") { pick = it; break; }
+                }
+              }
+              if (!pick) pick = j.picker[0];
+              if (pick && pick.url) direct = pick.url;
+            }
+            if (!direct) return false;
+            t.directUrl = direct;
+            if (fname) {
+              t.name = fname;
+              t.cat = catOf(fname);
+            } else if (choice.mode === "audio") {
+              t.cat = "audio";
+              if (!/\.mp3$/i.test(t.name)) t.name += ".mp3";
+            }
+            t.loaded = 0;
+            t.chunks = [];
+            t.total = 0;
+            startTask(t);
+            return true;
+          }
+          function tryInstance(i) {
+            if (!alive()) return;
+            if (i >= COBALT_INSTANCES.length) {
+              var msg = "YouTube থেকে ডাউনলোড লিংক তৈরি করা যায়নি। কিছুক্ষণ অপেক্ষা করে " + '"আবার চেষ্টা"' + " চাপুন।";
+              if (/login|private|age/i.test(lastErr)) {
+                msg = "এই ভিডিওটি নামানো যাচ্ছে না। ভিডিওটি প্রাইভেট বা বয়স-সীমাবদ্ধ হতে পারে। অন্য একটি ভিডিও দিয়ে চেষ্টা করুন।";
+              } else if (/rate|limit|too_many/i.test(lastErr)) {
+                msg = "ডাউনলোড সার্ভিসে এখন অনেক চাপ। কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।";
+              }
+              failTask(t, msg);
+              return;
+            }
+            fetch(COBALT_INSTANCES[i] + "/", {
+              method: "POST",
+              headers: { "Accept": "application/json", "Content-Type": "application/json" },
+              body: JSON.stringify(body)
+            }).then(function (r) {
+              return r.json().then(function (j) { return j; }, function () { return null; });
+            }).then(function (j) {
+              if (!alive()) return;
+              if (j && j.status === "error") {
+                lastErr = (j.error && j.error.code) || "";
+                tryInstance(i + 1);
+                return;
+              }
+              if (j && useResult(j)) return;
+              tryInstance(i + 1);
+            }).catch(function () {
+              if (!alive()) return;
+              tryInstance(i + 1);
+            });
+          }
+          tryInstance(0);
+        }
+
         function startTask(t) {
           if (t.status === "downloading" || t.status === "done") return;
           t.status = "downloading";
@@ -690,7 +858,7 @@
           var opts = { headers: headers };
           if (t.controller) opts.signal = t.controller.signal;
 
-          fetch(t.url, opts).then(function (res) {
+          fetch(t.directUrl || t.url, opts).then(function (res) {
             if (t.status !== "downloading") return;
             if (!res.ok && res.status !== 206) throw new Error("সার্ভার এরর (HTTP " + res.status + ")");
             if (resumeFrom > 0 && res.status === 200) {
@@ -737,7 +905,11 @@
             if (t.pausing) { t.pausing = false; return; }
             if (err && err.name === "AbortError") return;
             if (t.status !== "downloading") return;
-            failTask(t, "ডাউনলোড শুরু করা যায়নি। সাইটটি হয়তো ব্রাউজার দিয়ে সরাসরি ডাউনলোড আটকে দিয়েছে (CORS), অথবা লিংকটি ঠিক নেই। নিচের " + '"সরাসরি লিংক খুলুন"' + " বাটন দিয়ে চেষ্টা করুন।");
+            if (t.yt) {
+              failTask(t, "ভিডিওর ফাইলটি সরাসরি নামানো যায়নি। " + '"আবার চেষ্টা"' + " চাপুন, অথবা নিচের " + '"সরাসরি লিংক খুলুন"' + " বাটন দিয়ে ডাউনলোড করুন।");
+            } else {
+              failTask(t, "ডাউনলোড শুরু করা যায়নি। সাইটটি হয়তো ব্রাউজার দিয়ে সরাসরি ডাউনলোড আটকে দিয়েছে (CORS), অথবা লিংকটি ঠিক নেই। নিচের " + '"সরাসরি লিংক খুলুন"' + " বাটন দিয়ে চেষ্টা করুন।");
+            }
           });
         }
 
@@ -784,15 +956,27 @@
             pausing: false,
             controller: null,
             reader: null,
+            yt: null,
+            thumb: null,
+            directUrl: null,
+            ytChoice: null,
+            resolveSeq: 0,
             el: null
           };
           t.cat = catOf(t.name);
+          var ytId = ytVideoId(url);
+          if (ytId) {
+            t.yt = ytId;
+            t.cat = "video";
+            t.name = "YouTube ভিডিও";
+            t.thumb = "https://i.ytimg.com/vi/" + ytId + "/hqdefault.jpg";
+          }
           tasks.unshift(t);
           t.el = buildRow(t);
           listEl.insertBefore(t.el, listEl.firstChild);
           renderRow(t);
           updateStats();
-          startTask(t);
+          if (t.yt) { fetchYtTitle(t); } else { startTask(t); }
           return true;
         }
 

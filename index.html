@@ -64,6 +64,7 @@
         font-family: inherit; font-size: 16px; font-weight: 600;
         padding: 9px 18px; border-radius: 6px; border: 1px solid transparent;
         cursor: pointer; text-decoration: none; transition: background 0.15s, border-color 0.15s;
+        touch-action: manipulation; -webkit-tap-highlight-color: transparent;
       }
       .btn svg { width: 19px; height: 19px; flex: none; }
       .btn-accent { background: var(--accent); color: #fff; }
@@ -667,6 +668,17 @@
           } else { err.hidden = true; err.textContent = ""; }
 
           var actions = li.querySelector('[data-role="actions"]');
+          // The buttons are rebuilt only when the action set actually
+          // changes. renderRow runs again whenever the meta fetch lands
+          // and on every progress update; rebuilding mid-tap destroyed
+          // the button under the finger between touchstart and touchend,
+          // so on a phone the first tap only highlighted the button and
+          // its click was lost, and only the second tap started anything.
+          // Nothing follows this block in renderRow, so returning early
+          // when the buttons are already right is safe.
+          var actSig = t.status + "|" + (t.yt ? "yt" : "") + "|" + (t.loaded > 0 ? "p" : "") + "|" + (t.directUrl || "");
+          if (actSig === t._actSig) return;
+          t._actSig = actSig;
           actions.innerHTML = "";
           if (t.yt && t.status === "queued") {
             actions.appendChild(makeBtn("MP4 · 720p", "btn-accent", SVG_PLAY, function () { resolveYT(t, { mode: "video", quality: "720" }); }));
@@ -695,8 +707,8 @@
           } else if (t.status === "error") {
             actions.appendChild(makeBtn("আবার চেষ্টা", "btn-accent", SVG_PLAY, function () {
               if (t.ytDl) { startYtDownload(t); return; }
-              t.loaded = 0; t.chunks = []; t.directUrl = null;
-              if (t.yt && t.ytChoice) { resolveYT(t, t.ytChoice); } else { startTask(t); }
+              if (t.yt && t.ytChoice) { t.keepResume = true; resolveYT(t, t.ytChoice); return; }
+              startTask(t);
             }));
             var direct = document.createElement("a");
             direct.className = "btn btn-small btn-ghost";
@@ -818,7 +830,7 @@
               if (tasks.indexOf(t) === -1) { resolve(); return; }
               if (i >= INVIDIOUS_INSTANCES.length) {
                 var watch = "https://www.youtube.com/watch?v=" + t.yt;
-                fetch("https://noembed.com/embed?url=" + encodeURIComponent(watch))
+                fetchWithTimeout("https://noembed.com/embed?url=" + encodeURIComponent(watch), 8000)
                   .then(function (r) { return r.json(); })
                   .then(function (j) {
                     if (j && j.title) {
@@ -831,7 +843,7 @@
                 return;
               }
               var base = INVIDIOUS_INSTANCES[i++];
-              fetch(base + "/api/v1/videos/" + t.yt + "?local=true&fields=title,formatStreams,adaptiveFormats")
+              fetchWithTimeout(base + "/api/v1/videos/" + t.yt + "?local=true&fields=title,formatStreams,adaptiveFormats", 12000)
                 .then(function (r) {
                   if (!r.ok) throw new Error("HTTP " + r.status);
                   return r.json();
@@ -1015,57 +1027,255 @@
           t.loaded = d.v.loaded + d.a.loaded;
           t.total = (d.v.total || 0) + (d.a.total || 0);
         }
-        function ytFetchPart(t, url, part) {
+        function fetchWithTimeout(url, ms, opts) {
+          if (!("AbortController" in window)) return fetch(url, opts);
+          var ctrl = new AbortController();
+          var timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms);
+          var merged = {};
+          if (opts) { for (var k in opts) merged[k] = opts[k]; }
+          merged.signal = ctrl.signal;
+          return fetch(url, merged).then(function (r) {
+            clearTimeout(timer);
+            return r;
+          }, function (e) {
+            clearTimeout(timer);
+            throw e;
+          });
+        }
+
+        // ---- Robust byte fetching ------------------------------------
+        // Downloads into part.chunks / part.loaded / part.total, starting
+        // from part.loaded (HTTP Range). While a part runs, a watchdog
+        // watches the byte counter: if no byte arrives for STALL_MS the
+        // connection is treated as dead (the old code waited on
+        // reader.read() forever, so the card sat at 0 B/s), the attempt
+        // is cut and resumed from the byte already downloaded. The same
+        // resume happens when the server closes the stream early
+        // (loaded < total at "done") or the network drops. A stream link
+        // rejected with HTTP 403/410 has expired: hooks.refresh() swaps
+        // in a fresh link and the download continues from the bytes
+        // already on hand instead of throwing them away. Only after
+        // MAX_AUTO_TRIES consecutive attempts that made no progress at
+        // all does the promise reject; the downloaded bytes stay in the
+        // part either way, so a later manual retry also resumes.
+        var STALL_MS = 12000;
+        var MAX_AUTO_TRIES = 8;
+        function fetchPartRobust(t, part, url, hooks) {
           return new Promise(function (resolve, reject) {
-            var resumeFrom = part.loaded;
-            var headers = {};
-            if (resumeFrom > 0) headers["Range"] = "bytes=" + resumeFrom + "-";
-            var opts = { headers: headers };
-            if (t.controller) opts.signal = t.controller.signal;
-            fetch(url, opts).then(function (res) {
-              if (!res.ok && res.status !== 206) { reject(new Error("HTTP " + res.status)); return; }
-              if (resumeFrom > 0 && res.status === 200) {
-                part.chunks = [];
-                part.loaded = 0;
-                resumeFrom = 0;
+            var tries = 0;
+            var currentUrl = url;
+            function stoppedErr() { var e = new Error("stopped"); e.stopped = true; return e; }
+            function attempt() {
+              if (!hooks.alive()) { reject(stoppedErr()); return; }
+              var attemptStartLoaded = part.loaded;
+              var stalled = false;
+              var attemptCtrl = ("AbortController" in window) ? new AbortController() : null;
+              var lastLoaded = part.loaded;
+              var lastAt = Date.now();
+              var wd = setInterval(function () {
+                if (part.loaded !== lastLoaded) { lastLoaded = part.loaded; lastAt = Date.now(); return; }
+                if (Date.now() - lastAt >= STALL_MS) {
+                  stalled = true;
+                  clearInterval(wd);
+                  if (attemptCtrl) { try { attemptCtrl.abort(); } catch (e) {} }
+                }
+              }, 1000);
+              // Pause / remove aborts the task controller; forward that
+              // to this attempt so it stops at once too.
+              var onTaskAbort = null;
+              if (attemptCtrl && t.controller && t.controller.signal) {
+                onTaskAbort = function () { try { attemptCtrl.abort(); } catch (e) {} };
+                try {
+                  if (t.controller.signal.aborted) onTaskAbort();
+                  else t.controller.signal.addEventListener("abort", onTaskAbort);
+                } catch (e) {}
               }
-              var cl = res.headers.get("Content-Length");
-              if (cl) part.total = parseInt(cl, 10) + resumeFrom;
-              if (!res.body || !res.body.getReader) {
-                res.blob().then(function (blob) {
-                  part.chunks = [blob];
-                  part.loaded = blob.size;
-                  syncYtProgress(t);
-                  resolve();
-                }, reject);
-                return;
+              function cleanup() {
+                clearInterval(wd);
+                if (onTaskAbort && t.controller && t.controller.signal) {
+                  try { t.controller.signal.removeEventListener("abort", onTaskAbort); } catch (e) {}
+                }
               }
-              var reader = res.body.getReader();
-              (function pump() {
-                reader.read().then(function (r) {
-                  if (r.done) { resolve(); return; }
-                  part.chunks.push(r.value);
-                  part.loaded += r.value.byteLength;
-                  syncYtProgress(t);
-                  refreshSpeed(t);
-                  renderRow(t);
-                  updateStats();
-                  pump();
-                }, reject);
-              })();
-            }, reject);
+              function retryOrFail(err) {
+                cleanup();
+                if (!hooks.alive() || t.pausing) { reject(stoppedErr()); return; }
+                var httpM = /HTTP (\d{3})/.exec((err && err.message) || "");
+                if (httpM) {
+                  var code = parseInt(httpM[1], 10);
+                  // A plain client error (404, 400, ...) will not fix
+                  // itself by retrying; 403/410 (expired link), 408 and
+                  // 429 are worth another attempt.
+                  if (code >= 400 && code < 500 && code !== 403 && code !== 408 && code !== 410 && code !== 429) {
+                    reject(err);
+                    return;
+                  }
+                }
+                if (part.loaded > attemptStartLoaded) tries = 0;
+                tries++;
+                if (tries > MAX_AUTO_TRIES) { reject(err); return; }
+                if (hooks.onRetry) hooks.onRetry(tries);
+                var delay = Math.min(1200 * tries, 6000);
+                var expired = /HTTP (403|410)/.test((err && err.message) || "");
+                function go() {
+                  setTimeout(function () {
+                    if (hooks.alive()) attempt();
+                    else reject(stoppedErr());
+                  }, delay);
+                }
+                if (expired && hooks.refresh) {
+                  hooks.refresh().then(function (newUrl) {
+                    if (newUrl) currentUrl = newUrl;
+                    go();
+                  }, function () { go(); });
+                } else { go(); }
+              }
+              var resumeFrom = part.loaded;
+              var headers = {};
+              if (resumeFrom > 0) headers["Range"] = "bytes=" + resumeFrom + "-";
+              var opts = { headers: headers };
+              if (attemptCtrl) opts.signal = attemptCtrl.signal;
+              fetch(currentUrl, opts).then(function (res) {
+                if (!res.ok && res.status !== 206) { retryOrFail(new Error("HTTP " + res.status)); return; }
+                if (resumeFrom > 0 && res.status === 200) {
+                  // The server ignored the Range header and is sending
+                  // the whole file again; only then start this part over.
+                  part.chunks = [];
+                  part.loaded = 0;
+                  resumeFrom = 0;
+                  hooks.onProgress();
+                }
+                var cl = res.headers.get("Content-Length");
+                if (cl) {
+                  // Never let a response shrink a total that is already
+                  // known (from the format info or an earlier response):
+                  // a proxy that cuts a resumed stream short would
+                  // otherwise make a partial file look complete.
+                  var impliedTotal = parseInt(cl, 10) + resumeFrom;
+                  if (!part.total || impliedTotal > part.total) part.total = impliedTotal;
+                }
+                if (hooks.onHeaders) hooks.onHeaders(res);
+                if (!res.body || !res.body.getReader) {
+                  res.blob().then(function (blob) {
+                    cleanup();
+                    part.chunks = [blob];
+                    part.loaded = blob.size;
+                    if (!part.total) part.total = blob.size;
+                    hooks.onProgress();
+                    resolve();
+                  }, function (err) { retryOrFail(err); });
+                  return;
+                }
+                var reader = res.body.getReader();
+                (function pump() {
+                  reader.read().then(function (r) {
+                    if (r.done) {
+                      cleanup();
+                      if (part.total > 0 && part.loaded < part.total) {
+                        // The stream ended before the file did; fetch
+                        // the missing tail instead of calling it done
+                        // and handing a truncated file to the merge.
+                        retryOrFail(new Error("early close"));
+                        return;
+                      }
+                      resolve();
+                      return;
+                    }
+                    part.chunks.push(r.value);
+                    part.loaded += r.value.byteLength;
+                    hooks.onProgress();
+                    pump();
+                  }, function (err) {
+                    retryOrFail(stalled ? new Error("stalled") : err);
+                  });
+                })();
+              }, function (err) {
+                retryOrFail(stalled ? new Error("stalled") : err);
+              });
+            }
+            attempt();
+          });
+        }
+
+        // Stream links expire after a while. Refreshing drops the cached
+        // meta, fetches it again and swaps ONLY the URLs; the bytes
+        // already downloaded stay in the parts and the download carries
+        // on from them. If a fresh link turns out to point at a file of
+        // a different size it is a different encode, so only that one
+        // part restarts, never the whole download.
+        function refreshYtMeta(t) {
+          t.ytMeta = null;
+          t.metaPromise = null;
+          return fetchYtMeta(t).then(function () { return t.ytMeta; });
+        }
+        function carryPart(part, format) {
+          if (format.size && part.total && format.size !== part.total) {
+            part.chunks = [];
+            part.loaded = 0;
+            part.done = false;
+          }
+          if (format.size) part.total = format.size;
+          part.url = format.url;
+          return format.url;
+        }
+        function refreshYtPartUrl(t, which) {
+          return refreshYtMeta(t).then(function (meta) {
+            if (!meta || !t.ytDl) return null;
+            if (which === "v") {
+              var vf = pickVideoFormat(meta, parseInt((t.ytChoice || {}).quality, 10) || 720);
+              return vf ? carryPart(t.ytDl.v, vf) : null;
+            }
+            var af = pickAudioFormat(meta);
+            return af ? carryPart(t.ytDl.a, af) : null;
+          });
+        }
+        function refreshSingleUrl(t) {
+          return refreshYtMeta(t).then(function (meta) {
+            if (!meta) return null;
+            var f = null;
+            if (t.singleKind === "audio") f = pickAudioFormat(meta);
+            else if (t.singleKind === "muxed") f = pickMuxedFormat(meta, parseInt((t.ytChoice || {}).quality, 10) || 720);
+            if (!f) return null;
+            if (f.size && t.total && f.size !== t.total) {
+              t.chunks = [];
+              t.loaded = 0;
+              t.total = 0;
+            } else if (f.size && !t.total) {
+              t.total = f.size;
+            }
+            t.directUrl = f.url;
+            return f.url;
+          });
+        }
+
+        function ytFetchPart(t, part, which, aliveFn) {
+          return fetchPartRobust(t, part, part.url, {
+            alive: aliveFn,
+            onProgress: function () {
+              syncYtProgress(t);
+              refreshSpeed(t);
+              renderRow(t);
+              updateStats();
+            },
+            onRetry: function () {
+              t.phaseText = "সংযোগ থেমে গেছে, আবার চেষ্টা চলছে";
+              renderRow(t);
+            },
+            refresh: function () { return refreshYtPartUrl(t, which); }
           });
         }
         function ytDlError(t, err) {
           if (t.pausing) { t.pausing = false; return; }
-          if (err && err.name === "AbortError") return;
+          if (err && (err.name === "AbortError" || err.stopped)) return;
           if (t.status !== "downloading") return;
           t.phaseText = "";
+          // t.ytDl is deliberately NOT cleared here: it holds every byte
+          // downloaded so far, so "আবার চেষ্টা" builds fresh stream links
+          // and continues from the same place instead of losing the
+          // partial download and restarting from 0%.
           if (err && /HTTP (403|410)/.test(err.message || "")) {
-            t.ytDl = null;
-            failTask(t, "ডাউনলোড লিংকটির মেয়াদ শেষ হয়ে গেছে। " + '"আবার চেষ্টা"' + " চাপলে নতুন লিংক তৈরি হবে।");
+            failTask(t, "ডাউনলোড লিংকটির মেয়াদ শেষ হয়ে গেছে। ডাউনলোড করা অংশ রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপলে নতুন লিংক তৈরি হয়ে সেখান থেকেই আবার শুরু হবে।");
           } else {
-            failTask(t, "ডাউনলোড মাঝপথে থেমে গেছে। " + '"আবার চেষ্টা"' + " চাপলে যেখানে থেমেছিল সেখান থেকেই আবার শুরু হবে।");
+            failTask(t, "বার বার চেষ্টা করেও ডাউনলোড এগোচ্ছে না। ডাউনলোড করা অংশ রয়ে গেছে, নেট কানেকশন দেখে " + '"আবার চেষ্টা"' + " চাপলে সেখান থেকেই আবার শুরু হবে।");
           }
         }
         function startYtDownload(t) {
@@ -1088,7 +1298,7 @@
             if (!d.v.done) {
               t.phaseText = "ভিডিও নামছে";
               renderRow(t);
-              ytFetchPart(t, d.v.url, d.v).then(function () {
+              ytFetchPart(t, d.v, "v", alive).then(function () {
                 if (!alive()) return;
                 d.v.done = true;
                 step();
@@ -1096,7 +1306,7 @@
             } else if (!d.a.done) {
               t.phaseText = "অডিও নামছে";
               renderRow(t);
-              ytFetchPart(t, d.a.url, d.a).then(function () {
+              ytFetchPart(t, d.a, "a", alive).then(function () {
                 if (!alive()) return;
                 d.a.done = true;
                 step();
@@ -1141,11 +1351,11 @@
             var meta = t.ytMeta;
             if (choice.mode === "audio") {
               var af = meta ? pickAudioFormat(meta) : null;
-              if (af) { startSingleStream(t, af.url, ytBaseName(t) + ".m4a", "audio"); return; }
+              if (af) { startSingleStream(t, af.url, ytBaseName(t) + ".m4a", "audio", "audio", af.size); return; }
             } else {
               var want = parseInt(choice.quality, 10) || 720;
               var mux = meta ? pickMuxedFormat(meta, want) : null;
-              if (mux) { startSingleStream(t, mux.url, ytBaseName(t) + ".mp4", "video"); return; }
+              if (mux) { startSingleStream(t, mux.url, ytBaseName(t) + ".mp4", "video", "muxed", mux.size); return; }
               var vf = meta ? pickVideoFormat(meta, want) : null;
               var af2 = meta ? pickAudioFormat(meta) : null;
               if (vf && af2) {
@@ -1168,13 +1378,22 @@
           else { fetchYtMeta(t).then(begin); }
         }
 
-        function startSingleStream(t, url, name, cat) {
+        function startSingleStream(t, url, name, cat, kind, size) {
           t.directUrl = url;
           t.name = name;
           t.cat = cat;
-          t.loaded = 0;
-          t.chunks = [];
-          t.total = 0;
+          t.singleKind = kind || "";
+          if (t.keepResume && t.loaded > 0 && (!size || !t.total || size === t.total)) {
+            // Re-resolved after an error with a fresh link for the same
+            // stream: keep the bytes already downloaded, startTask
+            // resumes from them with a Range request.
+            if (size && !t.total) t.total = size;
+          } else {
+            t.loaded = 0;
+            t.chunks = [];
+            t.total = size || 0;
+          }
+          t.keepResume = false;
           startTask(t);
         }
 
@@ -1245,7 +1464,7 @@
               failTask(t, msg);
               return;
             }
-            fetch(COBALT_INSTANCES[i] + "/", {
+            fetchWithTimeout(COBALT_INSTANCES[i] + "/", 20000, {
               method: "POST",
               headers: { "Accept": "application/json", "Content-Type": "application/json" },
               body: JSON.stringify(body)
@@ -1272,67 +1491,60 @@
           if (t.status === "downloading" || t.status === "done") return;
           t.status = "downloading";
           t.errorMsg = "";
+          t.phaseText = "";
           t.pausing = false;
           t.samples = [{ t: performance.now(), b: t.loaded }];
           t.controller = ("AbortController" in window) ? new AbortController() : null;
+          t.taskSeq = (t.taskSeq || 0) + 1;
+          var seq = t.taskSeq;
           renderRow(t);
           updateStats();
-
-          var resumeFrom = t.loaded;
-          var headers = {};
-          if (resumeFrom > 0) headers["Range"] = "bytes=" + resumeFrom + "-";
-          var opts = { headers: headers };
-          if (t.controller) opts.signal = t.controller.signal;
-
-          fetch(t.directUrl || t.url, opts).then(function (res) {
-            if (t.status !== "downloading") return;
-            if (!res.ok && res.status !== 206) throw new Error("সার্ভার এরর (HTTP " + res.status + ")");
-            if (resumeFrom > 0 && res.status === 200) {
-              t.chunks = [];
-              t.loaded = 0;
-              resumeFrom = 0;
-              t.samples = [{ t: performance.now(), b: 0 }];
-            }
-            var cd = res.headers.get("Content-Disposition") || "";
-            var m = /filename\*?=(?:UTF-8'')?["']?([^"';]+)/i.exec(cd);
-            if (m) {
-              try { t.name = decodeURIComponent(m[1]); } catch (e) { t.name = m[1]; }
-              t.cat = catOf(t.name);
-            }
-            t.mime = res.headers.get("Content-Type") || t.mime;
-            var cl = res.headers.get("Content-Length");
-            if (cl) t.total = parseInt(cl, 10) + resumeFrom;
-            if (!res.body || !res.body.getReader) {
-              return res.blob().then(function (blob) {
-                t.chunks = [blob];
-                t.loaded = blob.size;
-                finishTask(t);
-              });
-            }
-            var reader = res.body.getReader();
-            t.reader = reader;
-            (function pump() {
-              reader.read().then(function (r) {
-                if (t.status !== "downloading") return;
-                if (r.done) { finishTask(t); return; }
-                t.chunks.push(r.value);
-                t.loaded += r.value.byteLength;
-                refreshSpeed(t);
-                renderRow(t);
-                updateStats();
-                pump();
-              }).catch(function (err) {
-                if (t.pausing) { t.pausing = false; return; }
-                if (t.status !== "downloading") return;
-                failTask(t, "ডাউনলোড মাঝপথে থেমে গেছে। নেট কানেকশন দেখে আবার চেষ্টা করুন।");
-              });
-            })();
-          }).catch(function (err) {
+          function alive() {
+            return t.taskSeq === seq && t.status === "downloading" && tasks.indexOf(t) !== -1;
+          }
+          // Same robust engine as the two-part YouTube download: a
+          // stalled or dropped connection resumes by itself from the
+          // bytes already downloaded, and an expired YouTube stream
+          // link is swapped for a fresh one without losing them.
+          fetchPartRobust(t, t, t.directUrl || t.url, {
+            alive: alive,
+            onProgress: function () {
+              refreshSpeed(t);
+              renderRow(t);
+              updateStats();
+            },
+            onRetry: function () {
+              t.phaseText = "সংযোগ থেমে গেছে, আবার চেষ্টা চলছে";
+              renderRow(t);
+            },
+            onHeaders: function (res) {
+              var cd = res.headers.get("Content-Disposition") || "";
+              var m = /filename\*?=(?:UTF-8'')?["']?([^"';]+)/i.exec(cd);
+              if (m && !t.yt) {
+                try { t.name = decodeURIComponent(m[1]); } catch (e) { t.name = m[1]; }
+                t.cat = catOf(t.name);
+              }
+              t.mime = res.headers.get("Content-Type") || t.mime;
+            },
+            refresh: (t.yt && t.singleKind) ? function () { return refreshSingleUrl(t); } : null
+          }).then(function () {
+            if (!alive()) return;
+            t.phaseText = "";
+            finishTask(t);
+          }, function (err) {
             if (t.pausing) { t.pausing = false; return; }
-            if (err && err.name === "AbortError") return;
-            if (t.status !== "downloading") return;
-            if (t.yt) {
-              failTask(t, "ভিডিওর ফাইলটি সরাসরি নামানো যায়নি। " + '"আবার চেষ্টা"' + " চাপুন, অথবা নিচের " + '"সরাসরি লিংক খুলুন"' + " বাটন দিয়ে ডাউনলোড করুন।");
+            if (err && (err.name === "AbortError" || err.stopped)) return;
+            if (!alive()) return;
+            t.phaseText = "";
+            var httpM = /HTTP (\d{3})/.exec((err && err.message) || "");
+            if (t.yt && httpM && (httpM[1] === "403" || httpM[1] === "410")) {
+              failTask(t, "ডাউনলোড লিংকটির মেয়াদ শেষ হয়ে গেছে। ডাউনলোড করা অংশ রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপলে নতুন লিংক তৈরি হয়ে সেখান থেকেই আবার শুরু হবে।");
+            } else if (t.yt) {
+              failTask(t, "ভিডিওর ফাইলটি সরাসরি নামানো যায়নি। ডাউনলোড করা অংশ রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপুন, অথবা নিচের " + '"সরাসরি লিংক খুলুন"' + " বাটন দিয়ে ডাউনলোড করুন।");
+            } else if (httpM) {
+              failTask(t, "সার্ভার এরর (HTTP " + httpM[1] + ")। লিংকটি ঠিক আছে কিনা দেখে আবার চেষ্টা করুন।");
+            } else if (t.loaded > 0) {
+              failTask(t, "বার বার চেষ্টা করেও ডাউনলোড এগোচ্ছে না। ডাউনলোড করা অংশ রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপলে সেখান থেকেই আবার শুরু হবে।");
             } else {
               failTask(t, "ডাউনলোড শুরু করা যায়নি। সাইটটি হয়তো ব্রাউজার দিয়ে সরাসরি ডাউনলোড আটকে দিয়েছে (CORS), অথবা লিংকটি ঠিক নেই। নিচের " + '"সরাসরি লিংক খুলুন"' + " বাটন দিয়ে চেষ্টা করুন।");
             }
@@ -1394,6 +1606,10 @@
             phaseText: "",
             muxing: false,
             dlSeq: 0,
+            keepResume: false,
+            singleKind: "",
+            taskSeq: 0,
+            _actSig: "",
             el: null
           };
           t.cat = catOf(t.name);

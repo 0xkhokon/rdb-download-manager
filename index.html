@@ -876,16 +876,38 @@
         function loadMuxLibs() {
           if (window.MP4Box && window.Mp4Muxer) return Promise.resolve();
           if (!muxLibsPromise) {
-            muxLibsPromise = loadScriptTag("https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js")
-              .then(function () { return loadScriptTag("https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.1/build/mp4-muxer.min.js"); })
+            // Two CDNs per library: if the first host is unreachable the
+            // merge must not die just because a script failed to load.
+            function tryUrls(urls, ok) {
+              var p = Promise.reject(new Error("no url tried yet"));
+              urls.forEach(function (u) {
+                p = p.catch(function () { return loadScriptTag(u); }).then(function () {
+                  if (!ok()) throw new Error("lib missing after load");
+                });
+              });
+              return p;
+            }
+            muxLibsPromise = tryUrls([
+              "https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js",
+              "https://unpkg.com/mp4box@0.5.2/dist/mp4box.all.min.js"
+            ], function () { return !!window.MP4Box; })
               .then(function () {
-                if (!window.MP4Box || !window.Mp4Muxer) throw new Error("mux libs missing");
+                return tryUrls([
+                  "https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.1/build/mp4-muxer.min.js",
+                  "https://unpkg.com/mp4-muxer@5.2.1/build/mp4-muxer.min.js"
+                ], function () { return !!window.Mp4Muxer; });
               })
               .catch(function (e) { muxLibsPromise = null; throw e; });
           }
           return muxLibsPromise;
         }
-        function extractMp4Track(buf, type) {
+        // Feeds the downloaded chunks into mp4box one by one, with their
+        // running file offsets, instead of first building one giant
+        // ArrayBuffer copy of the whole stream. On a phone the old way
+        // held a 720p/1080p video in memory several times over (chunk
+        // list, Blob copy, muxer fastStart buffer), and the browser
+        // killed the merge at the very end, after 100% had downloaded.
+        function feedMp4Track(chunks, type) {
           var file = MP4Box.createFile();
           var samples = [];
           var track = null;
@@ -893,13 +915,21 @@
             for (var i = 0; i < info.tracks.length; i++) {
               if (info.tracks[i].type === type) { track = info.tracks[i]; break; }
             }
-            if (track) { file.setExtractionOptions(track.id, null, { nbSamples: 100000 }); file.start(); }
+            if (track) { file.setExtractionOptions(track.id, null, { nbSamples: 1000 }); file.start(); }
           };
           file.onSamples = function (id, user, s) {
             for (var i = 0; i < s.length; i++) samples.push(s[i]);
           };
-          buf.fileStart = 0;
-          file.appendBuffer(buf);
+          var offset = 0;
+          for (var i = 0; i < chunks.length; i++) {
+            var chunk = chunks[i];
+            var ab = (chunk.byteOffset === 0 && chunk.buffer.byteLength === chunk.byteLength)
+              ? chunk.buffer
+              : chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength);
+            ab.fileStart = offset;
+            offset += ab.byteLength;
+            file.appendBuffer(ab);
+          }
           file.flush();
           return { file: file, track: track, samples: samples };
         }
@@ -913,55 +943,68 @@
         }
         function remuxParts(vChunks, aChunks) {
           return loadMuxLibs().then(function () {
-            return Promise.all([
-              new Blob(vChunks, { type: "video/mp4" }).arrayBuffer(),
-              new Blob(aChunks, { type: "audio/mp4" }).arrayBuffer()
-            ]).then(function (bufs) {
-              var v = extractMp4Track(bufs[0], "video");
-              var a = extractMp4Track(bufs[1], "audio");
-              if (!v.track || !a.track || !v.samples.length || !a.samples.length) {
-                throw new Error("no tracks");
-              }
-              var target = new Mp4Muxer.ArrayBufferTarget();
-              var muxer = new Mp4Muxer.Muxer({
-                target: target,
-                video: { codec: "avc", width: v.track.video.width, height: v.track.video.height },
-                audio: { codec: "aac", sampleRate: a.track.audio.sample_rate, numberOfChannels: a.track.audio.channel_count },
-                fastStart: "in-memory",
-                firstTimestampBehavior: "offset"
-              });
-              var items = [];
-              v.samples.forEach(function (s) { items.push({ k: "v", s: s, key: s.dts / v.track.timescale }); });
-              a.samples.forEach(function (s) { items.push({ k: "a", s: s, key: s.dts / a.track.timescale }); });
-              items.sort(function (x, y) { return x.key - y.key; });
-              var firstV = true;
-              items.forEach(function (it) {
-                var s = it.s;
-                if (it.k === "v") {
-                  var meta;
-                  if (firstV) {
-                    meta = { decoderConfig: {
-                      codec: v.track.codec,
-                      codedWidth: v.track.video.width,
-                      codedHeight: v.track.video.height,
-                      description: avcDescription(v.file, v.track.id)
-                    } };
-                    firstV = false;
-                  }
-                  muxer.addVideoChunkRaw(s.data, s.is_sync ? "key" : "delta",
-                    s.cts * 1000000 / v.track.timescale,
-                    s.duration * 1000000 / v.track.timescale,
-                    meta,
-                    (s.cts - s.dts) * 1000000 / v.track.timescale);
-                } else {
-                  muxer.addAudioChunkRaw(s.data, "key",
-                    s.cts * 1000000 / a.track.timescale,
-                    s.duration * 1000000 / a.track.timescale);
-                }
-              });
-              muxer.finalize();
-              return new Blob([target.buffer], { type: "video/mp4" });
+            var v = feedMp4Track(vChunks, "video");
+            var a = feedMp4Track(aChunks, "audio");
+            if (!v.track || !a.track || !v.samples.length || !a.samples.length) {
+              throw new Error("no tracks");
+            }
+            // A StreamTarget writes the MP4 out piece by piece instead
+            // of buffering the whole file in memory for fastStart, which
+            // is what used to exhaust phone memory on big videos. The
+            // pieces carry their file positions and are assembled into
+            // the final file once the muxer is done.
+            var parts = [];
+            var target = new Mp4Muxer.StreamTarget({
+              onData: function (data, position) { parts.push({ position: position, data: data }); }
             });
+            var muxer = new Mp4Muxer.Muxer({
+              target: target,
+              video: { codec: "avc", width: v.track.video.width, height: v.track.video.height },
+              audio: { codec: "aac", sampleRate: a.track.audio.sample_rate, numberOfChannels: a.track.audio.channel_count },
+              fastStart: false,
+              firstTimestampBehavior: "offset"
+            });
+            var items = [];
+            v.samples.forEach(function (s) { items.push({ k: "v", s: s, key: s.dts / v.track.timescale }); });
+            a.samples.forEach(function (s) { items.push({ k: "a", s: s, key: s.dts / a.track.timescale }); });
+            items.sort(function (x, y) { return x.key - y.key; });
+            var firstV = true;
+            items.forEach(function (it) {
+              var s = it.s;
+              if (it.k === "v") {
+                var meta;
+                if (firstV) {
+                  meta = { decoderConfig: {
+                    codec: v.track.codec,
+                    codedWidth: v.track.video.width,
+                    codedHeight: v.track.video.height,
+                    description: avcDescription(v.file, v.track.id)
+                  } };
+                  firstV = false;
+                }
+                muxer.addVideoChunkRaw(s.data, s.is_sync ? "key" : "delta",
+                  s.cts * 1000000 / v.track.timescale,
+                  s.duration * 1000000 / v.track.timescale,
+                  meta,
+                  (s.cts - s.dts) * 1000000 / v.track.timescale);
+              } else {
+                muxer.addAudioChunkRaw(s.data, "key",
+                  s.cts * 1000000 / a.track.timescale,
+                  s.duration * 1000000 / a.track.timescale);
+              }
+            });
+            muxer.finalize();
+            // The media data now lives in the muxed pieces; drop the
+            // demuxed samples before assembling so the input streams
+            // can be freed while the output buffer is built.
+            v.samples = []; a.samples = []; items = [];
+            v.file = null; a.file = null;
+            var total = 0;
+            parts.forEach(function (p) { total = Math.max(total, p.position + p.data.byteLength); });
+            var out = new Uint8Array(total);
+            parts.forEach(function (p) { out.set(p.data, p.position); });
+            parts = [];
+            return new Blob([out], { type: "video/mp4" });
           });
         }
 
@@ -1068,12 +1111,13 @@
                 t.phaseText = "";
                 t.chunks = [blob];
                 t.mime = "video/mp4";
+                t.ytDl = null;
                 finishTask(t);
               }, function () {
                 t.muxing = false;
                 if (tasks.indexOf(t) === -1) return;
                 t.phaseText = "";
-                failTask(t, "ভিডিও আর অডিও এক ফাইলে জোড়া দেওয়া যায়নি। 360p কোয়ালিটি দিয়ে আবার চেষ্টা করুন।");
+                failTask(t, "ভিডিও আর অডিও এক ফাইলে জোড়া দেওয়া যায়নি। ডাউনলোড করা অংশগুলো রয়ে গেছে, " + '"আবার চেষ্টা"' + " চাপলে শুধু জোড়া দেওয়ার ধাপটাই আবার হবে। তাতেও না হলে 360p কোয়ালিটি দিয়ে চেষ্টা করুন।");
               });
             }
           }

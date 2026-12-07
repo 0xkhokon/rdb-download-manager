@@ -949,9 +949,40 @@
           var trak = file.getTrackById(trackId);
           var entry = trak.mdia.minf.stbl.stsd.entries[0];
           var box = entry.avcC || entry.hvcC;
-          var stream = new MP4Box.DataStream(undefined, 0, MP4Box.DataStream.BIG_ENDIAN);
-          box.write(stream);
-          return new Uint8Array(stream.buffer.slice(8));
+          if (!box) throw new Error("no codec config");
+          // mp4box 0.5.2's dist builds export ONLY createFile: the
+          // MP4Box.DataStream global this used before does not exist
+          // in them, so box.write(new MP4Box.DataStream(...)) died on
+          // every single merge with "Cannot read properties of
+          // undefined (reading 'BIG_ENDIAN')". The decoder-config
+          // record is therefore rebuilt by hand from the fields
+          // mp4box parsed out of the box, which needs no DataStream.
+          if (entry.hvcC) {
+            // For hvcC, mp4box keeps the box payload verbatim in
+            // box.data, which is exactly the record the muxer wants.
+            if (box.data && box.data.length) return new Uint8Array(box.data);
+            throw new Error("no codec config");
+          }
+          var bytes = [];
+          function pushByte(b) { bytes.push(b & 0xff); }
+          function pushBytes(u8) { for (var i = 0; i < u8.length; i++) bytes.push(u8[i]); }
+          function pushU16(n) { bytes.push((n >> 8) & 0xff, n & 0xff); }
+          pushByte(box.configurationVersion);
+          pushByte(box.AVCProfileIndication);
+          pushByte(box.profile_compatibility);
+          pushByte(box.AVCLevelIndication);
+          pushByte(0xfc | (box.lengthSizeMinusOne & 3));
+          var sps = box.SPS || [];
+          pushByte(0xe0 | (sps.length & 0x1f));
+          sps.forEach(function (s) { var n = s.nalu || s; pushU16(n.length); pushBytes(n); });
+          var pps = box.PPS || [];
+          pushByte(pps.length & 0xff);
+          pps.forEach(function (s) { var n = s.nalu || s; pushU16(n.length); pushBytes(n); });
+          // High-profile avcC boxes carry a few extra bytes after the
+          // PPS list (chroma format, bit depths); mp4box keeps them
+          // in box.ext and they belong in the record verbatim.
+          if (box.ext && box.ext.length) pushBytes(box.ext);
+          return new Uint8Array(bytes);
         }
         function remuxParts(vChunks, aChunks) {
           return loadMuxLibs().then(function () {
@@ -960,6 +991,14 @@
             if (!v.track || !a.track || !v.samples.length || !a.samples.length) {
               throw new Error("no tracks");
             }
+            // Hand control back to the browser once before the long
+            // synchronous mux below: without this pause the whole
+            // merge runs inside one blocked task and the "merging"
+            // label set just before it is never painted, so the card
+            // looks frozen on whatever it showed before (on a failed
+            // first attempt, the old error), even while a retry is
+            // really running.
+            return new Promise(function (res) { setTimeout(res, 30); }).then(function () {
             // A StreamTarget writes the MP4 out piece by piece instead
             // of buffering the whole file in memory for fastStart, which
             // is what used to exhaust phone memory on big videos. The
@@ -1037,6 +1076,7 @@
             parts.forEach(function (p) { out.set(p.data, p.position); });
             parts = [];
             return new Blob([out], { type: "video/mp4" });
+            });
           });
         }
 
@@ -1318,12 +1358,21 @@
             t.phaseText = "ভিডিও আর অডিও জোড়া হচ্ছে";
             t.muxing = true;
             renderRow(t);
-            // Promise.resolve().then(...) so that even a synchronous
-            // throw while starting the merge lands in the error
-            // handler below instead of leaving the card stuck on the
-            // old error with nothing visibly happening.
-            Promise.resolve().then(function () {
-              return remuxParts(d.v.chunks, d.a.chunks);
+            // The merge starts on a timer, NOT in a promise microtask:
+            // a microtask runs before the browser paints, and the
+            // demux then blocks the main thread for seconds, so the
+            // "merging" label set above was never actually painted
+            // and a retry looked completely dead, the card sitting on
+            // the old error the whole time. The timer lets the label
+            // paint first, and it also turns any synchronous throw
+            // while starting the merge into a rejection that lands in
+            // the error handler below instead of escaping the click.
+            new Promise(function (resolve) {
+              setTimeout(function () {
+                if (!alive()) return;
+                try { resolve(remuxParts(d.v.chunks, d.a.chunks)); }
+                catch (e) { resolve(Promise.reject(e)); }
+              }, 60);
             }).then(function (blob) {
               t.muxing = false;
               if (tasks.indexOf(t) === -1) return;
